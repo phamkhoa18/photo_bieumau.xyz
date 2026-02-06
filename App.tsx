@@ -39,6 +39,7 @@ import {
 } from './types';
 import { enhanceImageWithGemini, generateIDPhotoWithGemini, restoreImageWithGemini } from './services/geminiService';
 import { Slider } from './components/Slider';
+import logoImg from './assets/logo_drto.png';
 
 const DEFAULT_ENHANCE_SETTINGS: EditorSettings = {
   quality: EnhancementQuality.Q_4K,
@@ -351,17 +352,23 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen min-h-[100dvh] bg-[#f5f5f7] px-3 py-4 sm:px-4 sm:py-5 md:px-6 md:py-6 lg:px-8 lg:py-8 font-sans text-[#1d1d1f] antialiased">
-      {/* Header - Compact on mobile */}
-      <header className="max-w-6xl mx-auto mb-4 sm:mb-6 text-center">
-        <div className="inline-flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-full bg-white/90 backdrop-blur-xl shadow-[0_2px_12px_rgba(0,0,0,0.06)] border border-[rgba(0,0,0,0.06)] mb-2 sm:mb-3">
-          <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5 text-[#0071e3] flex-shrink-0" strokeWidth={1.5} />
-          <h1 className="text-base sm:text-xl md:text-2xl font-semibold text-[#1d1d1f] tracking-tight">
-            <span className="hidden sm:inline">Trung Tâm Hộ Chiếu Việt Nam</span>
-            <span className="sm:hidden">TT Hộ Chiếu VN</span>
-          </h1>
-          <span className="text-[11px] sm:text-[12px] font-medium text-[#0071e3] px-2 py-0.5 rounded-full bg-[#e8f4fd] flex items-center gap-1 flex-shrink-0"><Sparkles className="w-3 h-3" strokeWidth={1.5} /> AI</span>
+      {/* Header - Logo drTo + Trung Tâm Hộ Chiếu Việt Nam cùng 1 hàng */}
+      <header className="max-w-6xl mx-auto mb-4 sm:mb-6">
+        <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+          {/* Logo drTo - bao riêng */}
+          <div className="inline-flex items-center px-3 py-2 sm:px-4 sm:py-2.5 rounded-full bg-white/90 backdrop-blur-xl shadow-[0_2px_12px_rgba(0,0,0,0.06)] border border-[rgba(0,0,0,0.06)]">
+            <img src={logoImg} alt="drTo" className="h-6 w-auto sm:h-7 object-contain select-none" />
+          </div>
+          {/* Trung Tâm Hộ Chiếu Việt Nam */}
+          <div className="inline-flex items-center gap-2.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-full bg-white/90 backdrop-blur-xl shadow-[0_2px_12px_rgba(0,0,0,0.06)] border border-[rgba(0,0,0,0.06)]">
+            <h1 className="text-base sm:text-xl md:text-2xl font-semibold text-[#1d1d1f] tracking-tight">
+              <span className="hidden sm:inline">Trung Tâm Hộ Chiếu Việt Nam</span>
+              <span className="sm:hidden">TT Hộ Chiếu VN</span>
+            </h1>
+          <span className="text-[11px] sm:text-[12px] font-medium text-[#0071e3] px-2 py-0.5 rounded-full bg-[#e8f4fd] flex items-center gap-1 flex-shrink-0">AI</span>
         </div>
-        <p className="text-[12px] sm:text-[13px] text-[#6e6e73] flex items-center justify-center gap-2 flex-wrap justify-center">
+        </div>
+        <p className="text-[12px] sm:text-[13px] text-[#6e6e73] flex items-center justify-center gap-2 flex-wrap justify-center mt-2">
           v2.0 Pro
           <Circle className="w-1 h-1 fill-[#86868b] text-[#86868b] flex-shrink-0" />
           <span className="flex items-center gap-1 text-[#0071e3]"><Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={1.5} /> Gemini 3 Pro</span>
