@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, Modality } from "@google/genai";
 import { EditorSettings, EnhancementMode, IDPhotoSettings, IDPhotoSize, IDPhotoBackground, IDPhotoOutfit, RestorationSettings, EnhancementQuality, RestorationModel } from "../types";
 
 // Helper to convert base64 to strict base64 string without data prefix
@@ -12,7 +12,7 @@ const getMimeType = (dataUrl: string): string => {
 };
 
 const getApiKey = () => {
-  const apiKey = process.env.API_KEY;
+  const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("API Key is missing. Please check your environment configuration.");
   }
@@ -20,14 +20,25 @@ const getApiKey = () => {
 };
 
 const extractImageFromResponse = (response: any): string => {
-  if (response.candidates && response.candidates[0].content.parts) {
+  if (response.candidates && response.candidates[0]?.content?.parts) {
     for (const part of response.candidates[0].content.parts) {
       if (part.inlineData && part.inlineData.data) {
         return `data:image/png;base64,${part.inlineData.data}`;
       }
     }
+
+    const textPart = response.candidates[0].content.parts.find((p: any) => p.text);
+    if (textPart?.text) {
+      console.warn("Gemini returned text instead of image:", textPart.text);
+      throw new Error(`Gemini phản hồi dạng text: ${textPart.text.substring(0, 100)}...`);
+    }
   }
-  throw new Error("No image data returned from Gemini.");
+
+  if (response.promptFeedback?.blockReason) {
+    throw new Error(`Yêu cầu bị chặn bởi chính sách an toàn AI: ${response.promptFeedback.blockReason}`);
+  }
+
+  throw new Error("Không nhận được dữ liệu ảnh từ Gemini.");
 };
 
 export const enhanceImageWithGemini = async (
@@ -60,7 +71,9 @@ export const enhanceImageWithGemini = async (
     const mimeType = getMimeType(imageBase64);
     const cleanData = cleanBase64(imageBase64);
 
-    const config: any = {};
+    const config: any = {
+      responseModalities: [Modality.IMAGE],
+    };
     if (isPro) {
       config.imageConfig = { imageSize: '4K' };
     }
@@ -123,8 +136,6 @@ export const generateIDPhotoWithGemini = async (
   };
 
   // Determine standard aspect ratio for API config
-  // Gemini supports: "1:1", "3:4", "4:3", "9:16", "16:9"
-  // We force 3:4 for all portrait ID formats to ensure correct vertical cropping
   let apiAspectRatio = "3:4";
   if (settings.size === IDPhotoSize.SIZE_5x5) {
     apiAspectRatio = "1:1";
@@ -176,6 +187,7 @@ export const generateIDPhotoWithGemini = async (
         ],
       },
       config: {
+        responseModalities: [Modality.IMAGE],
         imageConfig: {
           aspectRatio: apiAspectRatio as any // Force the model to output the correct shape
         }
@@ -247,12 +259,11 @@ export const restoreImageWithGemini = async (
     const mimeType = getMimeType(imageBase64);
     const cleanData = cleanBase64(imageBase64);
     
-    // Configure specific options based on model
-    const config: any = {};
+    const config: any = {
+      responseModalities: [Modality.IMAGE],
+    };
     
-    // gemini-3-pro allows imageSize configuration
     if (model === RestorationModel.GEMINI_3_PRO) {
-        // Force 4K for restoration to ensure detail recovery
         config.imageConfig = { imageSize: '4K' };
     }
 
@@ -273,3 +284,4 @@ export const restoreImageWithGemini = async (
     throw new Error(error.message || "Failed to restore photo");
   }
 };
+
