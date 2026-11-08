@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Upload, 
   ImagePlus,
@@ -22,7 +22,8 @@ import {
   Layers,
   BadgeCheck,
   Settings2,
-  X
+  X,
+  LogOut
 } from 'lucide-react';
 import { 
   EditorSettings, 
@@ -38,6 +39,8 @@ import {
   RestorationModel
 } from './types';
 import { enhanceImageWithGemini, generateIDPhotoWithGemini, restoreImageWithGemini } from './services/geminiService';
+import { AuthUser, checkAuthSession, clearAuthToken } from './services/authService';
+import { AuthScreen } from './components/AuthScreen';
 import { Slider } from './components/Slider';
 import logoImg from './assets/logo_drto.png';
 
@@ -63,7 +66,7 @@ const DEFAULT_ID_SETTINGS: IDPhotoSettings = {
 };
 
 const DEFAULT_RESTORE_SETTINGS: RestorationSettings = {
-  model: RestorationModel.GEMINI_3_PRO,
+  model: RestorationModel.OPENAI_PRO,
   upscaleFactor: 1,
   scratchReduction: 80,
   denoiseLevel: 50,
@@ -74,6 +77,8 @@ const DEFAULT_RESTORE_SETTINGS: RestorationSettings = {
 };
 
 const App: React.FC = () => {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<AppTab>(AppTab.ENHANCE);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false); // Mobile: slide-out drawer
   const [enhanceSettings, setEnhanceSettings] = useState<EditorSettings>(DEFAULT_ENHANCE_SETTINGS);
@@ -88,6 +93,30 @@ const App: React.FC = () => {
   });
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    checkAuthSession().then((user) => {
+      if (mounted) {
+        setAuthUser(user);
+        setAuthChecking(false);
+      }
+    });
+
+    const handleUnauthorized = () => {
+      setAuthUser(null);
+    };
+    window.addEventListener("auth:unauthorized", handleUnauthorized);
+    return () => {
+      mounted = false;
+      window.removeEventListener("auth:unauthorized", handleUnauthorized);
+    };
+  }, []);
+
+  const handleLogout = () => {
+    clearAuthToken();
+    setAuthUser(null);
+  };
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -167,11 +196,11 @@ const App: React.FC = () => {
 
   const getProcessingText = () => {
     switch(activeTab) {
-      case AppTab.ID_PHOTO: return 'Đang xóa nền, thay trang phục & định dạng...';
-      case AppTab.RESTORE: return `Đang khôi phục với ${restoreSettings.model === RestorationModel.GEMINI_3_PRO ? 'Gemini 3 Pro' : 'Gemini 2.5'}...`;
+      case AppTab.ID_PHOTO: return 'Đang xóa nền, thay trang phục & định dạng với OpenAI...';
+      case AppTab.RESTORE: return `Đang khôi phục với ${restoreSettings.model === RestorationModel.OPENAI_PRO ? 'GPT Image 2.6 Sunburst (Pro)' : 'GPT Image 2.6 Flare (Fast)'}...`;
       default: return enhanceSettings.quality === EnhancementQuality.Q_8K 
-        ? 'Đang nâng cấp với Gemini 3 Pro...' 
-        : 'Đang nâng cấp chi tiết & upscale...';
+        ? 'Đang nâng cấp với GPT Image 2.6 Sunburst (Pro)...' 
+        : 'Đang nâng cấp với GPT Image 2.6 Flare (OpenAI)...';
     }
   };
 
@@ -301,15 +330,15 @@ const App: React.FC = () => {
           <div className="mb-6">
             <label className="block text-[12px] font-medium text-[#6e6e73] mb-2 flex items-center gap-1 uppercase tracking-wider"><Cpu className="w-3.5 h-3.5" strokeWidth={1.5} /> Mô hình AI</label>
             <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => setRestoreSettings(s => ({ ...s, model: RestorationModel.GEMINI_2_5 }))}
-                className={`p-3 rounded-xl border text-left transition-all ${restoreSettings.model === RestorationModel.GEMINI_2_5 ? 'bg-[#e8f4fd] border-[#0071e3]' : 'bg-[#f5f5f7] border-transparent hover:bg-[#ebebed]'}`}>
-                <div className="font-semibold text-[13px] text-[#1d1d1f]">Gemini 2.5</div>
-                <div className="text-[11px] text-[#6e6e73]">Nhanh</div>
+              <button onClick={() => setRestoreSettings(s => ({ ...s, model: RestorationModel.OPENAI_FAST }))}
+                className={`p-3 rounded-xl border text-left transition-all ${restoreSettings.model === RestorationModel.OPENAI_FAST ? 'bg-[#e8f4fd] border-[#0071e3]' : 'bg-[#f5f5f7] border-transparent hover:bg-[#ebebed]'}`}>
+                <div className="font-semibold text-[13px] text-[#1d1d1f]">GPT Image 2.6 Flare</div>
+                <div className="text-[11px] text-[#6e6e73]">OpenAI • Nhanh</div>
               </button>
-              <button onClick={() => setRestoreSettings(s => ({ ...s, model: RestorationModel.GEMINI_3_PRO }))}
-                className={`p-3 rounded-xl border text-left transition-all ${restoreSettings.model === RestorationModel.GEMINI_3_PRO ? 'bg-[#e8f4fd] border-[#0071e3]' : 'bg-[#f5f5f7] border-transparent hover:bg-[#ebebed]'}`}>
-                <div className="font-semibold text-[13px] text-[#1d1d1f]">Gemini 3 Pro</div>
-                <div className="text-[11px] text-[#0071e3] font-medium">Chất lượng tốt nhất</div>
+              <button onClick={() => setRestoreSettings(s => ({ ...s, model: RestorationModel.OPENAI_PRO }))}
+                className={`p-3 rounded-xl border text-left transition-all ${restoreSettings.model === RestorationModel.OPENAI_PRO ? 'bg-[#e8f4fd] border-[#0071e3]' : 'bg-[#f5f5f7] border-transparent hover:bg-[#ebebed]'}`}>
+                <div className="font-semibold text-[13px] text-[#1d1d1f]">GPT Image 2.6 Sunburst</div>
+                <div className="text-[11px] text-[#0071e3] font-medium">OpenAI • Chi tiết cao</div>
               </button>
             </div>
           </div>
@@ -350,6 +379,18 @@ const App: React.FC = () => {
     </>
   );
 
+  if (authChecking) {
+    return (
+      <div className="min-h-screen min-h-[100dvh] bg-[#f5f5f7] flex items-center justify-center">
+        <div className="w-10 h-10 border-4 border-[rgba(0,0,0,0.1)] border-t-[#0071e3] rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return <AuthScreen onSuccess={(user) => setAuthUser(user)} />;
+  }
+
   return (
     <div className="min-h-screen min-h-[100dvh] bg-[#f5f5f7] px-3 py-4 sm:px-4 sm:py-5 md:px-6 md:py-6 lg:px-8 lg:py-8 font-sans text-[#1d1d1f] antialiased">
       {/* Header - Logo drTo + Trung Tâm Hộ Chiếu Việt Nam cùng 1 hàng */}
@@ -367,11 +408,20 @@ const App: React.FC = () => {
             </h1>
           <span className="text-[11px] sm:text-[12px] font-medium text-[#0071e3] px-2 py-0.5 rounded-full bg-[#e8f4fd] flex items-center gap-1 flex-shrink-0">AI</span>
         </div>
+          {/* Nút Đăng xuất */}
+          <button
+            onClick={handleLogout}
+            title={`Đăng xuất (${authUser.email})`}
+            className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-full bg-white/90 hover:bg-[#fff5f5] text-[#6e6e73] hover:text-[#ff3b30] shadow-[0_2px_12px_rgba(0,0,0,0.06)] border border-[rgba(0,0,0,0.06)] text-[12px] font-medium transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span className="hidden sm:inline">Đăng xuất</span>
+          </button>
         </div>
         <p className="text-[12px] sm:text-[13px] text-[#6e6e73] flex items-center justify-center gap-2 flex-wrap justify-center mt-2">
           v2.0 Pro
           <Circle className="w-1 h-1 fill-[#86868b] text-[#86868b] flex-shrink-0" />
-          <span className="flex items-center gap-1 text-[#0071e3]"><Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={1.5} /> Gemini 3 Pro</span>
+          <span className="flex items-center gap-1 text-[#0071e3]"><Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5" strokeWidth={1.5} /> OpenAI • GPT Image 2.6</span>
         </p>
       </header>
 
@@ -596,7 +646,7 @@ const App: React.FC = () => {
               </div>
             ))}
             {activeTab === AppTab.RESTORE && [
-              { icon: Sparkles, title: "Gemini 3 Pro", desc: "Sử dụng mô hình Vision mới nhất" },
+              { icon: Sparkles, title: "GPT Image 2.6", desc: "Sử dụng mô hình xử lý ảnh thế hệ mới của OpenAI" },
               { icon: Palette, title: "Smart Colorize", desc: "Tô màu ảnh đen trắng sống động" },
               { icon: RotateCcw, title: "Authentic Restore", desc: "Giữ nguyên đặc trưng khuôn mặt" }
             ].map((tip, i) => (

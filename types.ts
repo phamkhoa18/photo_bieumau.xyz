@@ -54,8 +54,8 @@ export enum AppTab {
 }
 
 export enum RestorationModel {
-  GEMINI_2_5 = 'gemini-2.5-flash-image',
-  GEMINI_3_PRO = 'gemini-3-pro-image-preview'
+  OPENAI_FAST = 'gpt-image-2.6-flare',
+  OPENAI_PRO = 'gpt-image-2.6-sunburst'
 }
 
 export interface EditorSettings {
