@@ -11,7 +11,7 @@ const DATA_DIR = path.join(__dirname, "data");
 const AUTH_STATE_FILE = path.join(DATA_DIR, "auth-state.json");
 
 // Simple .env parser so changes in .env are always fresh
-function loadEnvFile() {
+export function loadEnvFile() {
   const envPath = path.join(ROOT_DIR, ".env");
   const envVars = { ...process.env };
   if (fs.existsSync(envPath)) {
@@ -37,7 +37,7 @@ function loadEnvFile() {
 // ========================
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-function generateBase32Secret(byteLength = 20) {
+export function generateBase32Secret(byteLength = 20) {
   const bytes = crypto.randomBytes(byteLength);
   let bits = 0;
   let value = 0;
@@ -74,7 +74,7 @@ function decodeBase32(base32Str) {
   return Buffer.from(bytes);
 }
 
-function generateHotp(secretBase32, counter) {
+export function generateHotp(secretBase32, counter) {
   const key = decodeBase32(secretBase32);
   const buf = Buffer.alloc(8);
   let tmp = BigInt(counter);
@@ -104,6 +104,20 @@ export function verifyTotp(secretBase32, token, window = 1) {
     }
   }
   return false;
+}
+
+async function buildAuthenticatorQr(adminEmail, authenticator) {
+  const issuer = "TT Ho Chieu VN";
+  const labelName = authenticator.name ? `${authenticator.name} (${adminEmail})` : adminEmail;
+  const otpauthUrl = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(
+    labelName
+  )}?secret=${authenticator.secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+  const qrCodeUrl = await QRCode.toDataURL(otpauthUrl, { width: 260, margin: 2 });
+  return {
+    qrCodeUrl,
+    manualSecret: authenticator.secret,
+    otpauthUrl,
+  };
 }
 
 // ========================
@@ -170,41 +184,106 @@ function verifyJwt(token, secret) {
 }
 
 // ========================
-// Persistent 2FA State
+// Persistent Multi-2FA State
 // ========================
-function getAuthState(adminEmail, envSecret) {
+export function saveAuthState(state) {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
+  const nextState = {
+    ...state,
+    updatedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(AUTH_STATE_FILE, JSON.stringify(nextState, null, 2), "utf8");
+  return nextState;
+}
+
+export function getAuthState(adminEmail, envSecret) {
+  const normalizedEmail = adminEmail.toLowerCase();
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+
   if (fs.existsSync(AUTH_STATE_FILE)) {
     try {
       const data = JSON.parse(fs.readFileSync(AUTH_STATE_FILE, "utf8"));
-      if (data.email === adminEmail && data.totpSecret) {
-        return data;
+
+      // Case 1: New multi-authenticator format
+      if (data.email === normalizedEmail && Array.isArray(data.authenticators) && data.authenticators.length > 0) {
+        let dirty = false;
+        let owner = data.authenticators.find((a) => a.id === "owner" || a.role === "owner");
+        if (!owner) {
+          owner = {
+            id: "owner",
+            name: "Quản trị gốc (Owner)",
+            role: "owner",
+            secret: envSecret || generateBase32Secret(20),
+            enabled: false,
+            createdAt: new Date().toISOString(),
+            lastUsedAt: null,
+          };
+          data.authenticators.unshift(owner);
+          dirty = true;
+        } else if (envSecret && owner.secret !== envSecret) {
+          owner.secret = envSecret;
+          dirty = true;
+        }
+        return dirty ? saveAuthState(data) : data;
+      }
+
+      // Case 2: Migrate legacy single-secret format { email, totpSecret, totpEnabled }
+      if (data.email === normalizedEmail && data.totpSecret) {
+        const migrated = {
+          email: normalizedEmail,
+          authenticators: [
+            {
+              id: "owner",
+              name: "Quản trị gốc (Owner)",
+              role: "owner",
+              secret: envSecret || data.totpSecret,
+              enabled: Boolean(data.totpEnabled),
+              createdAt: data.updatedAt || new Date().toISOString(),
+              lastUsedAt: data.totpEnabled ? data.updatedAt || null : null,
+            },
+          ],
+          updatedAt: new Date().toISOString(),
+        };
+        return saveAuthState(migrated);
       }
     } catch {
-      // Fallback to creating new state
+      // Fallback to creating new state below
     }
   }
+
+  const nowIso = new Date().toISOString();
   const initialState = {
-    email: adminEmail,
-    totpSecret: envSecret || generateBase32Secret(20),
-    totpEnabled: false,
-    updatedAt: new Date().toISOString(),
+    email: normalizedEmail,
+    authenticators: [
+      {
+        id: "owner",
+        name: "Quản trị gốc (Owner)",
+        role: "owner",
+        secret: envSecret || generateBase32Secret(20),
+        enabled: false,
+        createdAt: nowIso,
+        lastUsedAt: null,
+      },
+    ],
+    updatedAt: nowIso,
   };
-  fs.writeFileSync(AUTH_STATE_FILE, JSON.stringify(initialState, null, 2), "utf8");
-  return initialState;
+  return saveAuthState(initialState);
 }
 
-function saveAuthState(state) {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  fs.writeFileSync(
-    AUTH_STATE_FILE,
-    JSON.stringify({ ...state, updatedAt: new Date().toISOString() }, null, 2),
-    "utf8"
-  );
+function sanitizeAuthenticator(item) {
+  return {
+    id: item.id,
+    name: item.name,
+    role: item.role,
+    enabled: Boolean(item.enabled),
+    createdAt: item.createdAt || null,
+    createdBy: item.createdBy || null,
+    lastUsedAt: item.lastUsedAt || null,
+  };
 }
 
 // ========================
@@ -244,7 +323,7 @@ function clearFailedAttempts(ip) {
 }
 
 // ========================
-// HTTP Helpers
+// HTTP & Session Helpers
 // ========================
 function sendJson(res, statusCode, data) {
   const body = JSON.stringify(data);
@@ -286,6 +365,40 @@ function safeCompare(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function authenticateRequest(req, jwtSecret, adminEmail, state) {
+  const authHeader = req.headers["authorization"] || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const payload = verifyJwt(token, jwtSecret);
+  if (!payload || payload.stage !== "authenticated" || payload.sub !== adminEmail.toLowerCase()) {
+    return null;
+  }
+
+  if (payload.authId) {
+    const matched = state.authenticators.find((a) => a.id === payload.authId && a.enabled);
+    if (!matched) {
+      return null;
+    }
+    return {
+      email: adminEmail,
+      authId: matched.id,
+      authName: matched.name,
+      role: matched.role,
+    };
+  }
+
+  // Legacy token (issued before multi-2FA upgrade): map to owner if owner is enabled
+  const owner = state.authenticators.find((a) => a.id === "owner" || a.role === "owner");
+  if (owner && owner.enabled) {
+    return {
+      email: adminEmail,
+      authId: owner.id,
+      authName: owner.name,
+      role: owner.role,
+    };
+  }
+  return null;
+}
+
 // ========================
 // Main API Middleware
 // ========================
@@ -295,6 +408,7 @@ export async function handleApiRequest(req, res) {
   const adminPassword = env.ADMIN_PASSWORD || "Apple0202";
   const jwtSecret = env.JWT_SECRET || "tt-ho-chieu-vn-secret-key-2026-drto";
   const sessionTtlSeconds = Number(env.SESSION_TTL_SECONDS || 7 * 24 * 3600); // Default 7 days
+  const envTotpSecret = env.ADMIN_TOTP_SECRET ? env.ADMIN_TOTP_SECRET.trim() : undefined;
 
   const urlObj = new URL(req.url || "/", "http://localhost");
   const pathname = urlObj.pathname;
@@ -305,15 +419,14 @@ export async function handleApiRequest(req, res) {
 
   // 1. GET /api/auth/me
   if (req.method === "GET" && pathname === "/api/auth/me") {
-    const authHeader = req.headers["authorization"] || "";
-    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const payload = verifyJwt(token, jwtSecret);
-    if (!payload || payload.stage !== "authenticated" || payload.sub !== adminEmail.toLowerCase()) {
+    const state = getAuthState(adminEmail, envTotpSecret);
+    const authUser = authenticateRequest(req, jwtSecret, adminEmail, state);
+    if (!authUser) {
       return sendJson(res, 401, { authenticated: false });
     }
     return sendJson(res, 200, {
       authenticated: true,
-      user: { email: adminEmail },
+      user: authUser,
     });
   }
 
@@ -344,25 +457,21 @@ export async function handleApiRequest(req, res) {
       return sendJson(res, 401, { error: "Email hoặc mật khẩu không chính xác." });
     }
 
-    const state = getAuthState(adminEmail.toLowerCase(), env.ADMIN_TOTP_SECRET);
+    const state = getAuthState(adminEmail, envTotpSecret);
+    const owner = state.authenticators.find((a) => a.id === "owner" || a.role === "owner");
     const preAuthToken = signJwt(
       { sub: adminEmail.toLowerCase(), stage: "pre_2fa" },
       jwtSecret,
       10 * 60 // 10 minutes to complete 2FA
     );
 
-    if (!state.totpEnabled) {
-      const issuer = "TT Ho Chieu VN";
-      const otpauthUrl = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(
-        adminEmail
-      )}?secret=${state.totpSecret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
-      const qrCodeUrl = await QRCode.toDataURL(otpauthUrl, { width: 240, margin: 2 });
-
+    if (owner && !owner.enabled) {
+      const { qrCodeUrl, manualSecret } = await buildAuthenticatorQr(adminEmail, owner);
       return sendJson(res, 200, {
         require2FA: true,
         isSetup: true,
         qrCodeUrl,
-        manualSecret: state.totpSecret,
+        manualSecret,
         preAuthToken,
       });
     }
@@ -374,7 +483,7 @@ export async function handleApiRequest(req, res) {
     });
   }
 
-  // 3. POST /api/auth/verify-2fa (Step 2: Verify 6-digit Google Authenticator code)
+  // 3. POST /api/auth/verify-2fa (Step 2: Verify 6-digit code across all active authenticators)
   if (req.method === "POST" && pathname === "/api/auth/verify-2fa") {
     const rate = checkRateLimit(clientIp);
     if (!rate.allowed) {
@@ -398,10 +507,21 @@ export async function handleApiRequest(req, res) {
       });
     }
 
-    const state = getAuthState(adminEmail.toLowerCase(), env.ADMIN_TOTP_SECRET);
-    const isValidCode = verifyTotp(state.totpSecret, code, 1);
+    const state = getAuthState(adminEmail, envTotpSecret);
+    const rolePriority = { owner: 0, manager: 1, staff: 2 };
+    const candidates = [...state.authenticators]
+      .filter((a) => a.enabled || a.role === "owner" || a.id === "owner")
+      .sort((a, b) => (rolePriority[a.role] ?? 3) - (rolePriority[b.role] ?? 3));
 
-    if (!isValidCode) {
+    let matched = null;
+    for (const candidate of candidates) {
+      if (verifyTotp(candidate.secret, code, 1)) {
+        matched = candidate;
+        break;
+      }
+    }
+
+    if (!matched) {
       recordFailedAttempt(clientIp);
       return sendJson(res, 401, {
         error: "Mã xác thực 6 số không đúng hoặc đã hết hạn.",
@@ -410,33 +530,157 @@ export async function handleApiRequest(req, res) {
 
     clearFailedAttempts(clientIp);
 
-    if (!state.totpEnabled) {
-      state.totpEnabled = true;
-      saveAuthState(state);
-    }
+    matched.enabled = true;
+    matched.lastUsedAt = new Date().toISOString();
+    saveAuthState(state);
+
+    const authUser = {
+      email: adminEmail,
+      authId: matched.id,
+      authName: matched.name,
+      role: matched.role,
+    };
 
     const sessionToken = signJwt(
-      { sub: adminEmail.toLowerCase(), stage: "authenticated" },
+      {
+        sub: adminEmail.toLowerCase(),
+        stage: "authenticated",
+        authId: matched.id,
+        authName: matched.name,
+        role: matched.role,
+      },
       jwtSecret,
       sessionTtlSeconds
     );
 
     return sendJson(res, 200, {
       token: sessionToken,
-      user: { email: adminEmail },
+      user: authUser,
     });
   }
 
-  // 4. POST /api/images/edits (Protected OpenAI Image Edits Proxy)
-  if (req.method === "POST" && pathname === "/api/images/edits") {
-    const authHeader = req.headers["authorization"] || "";
-    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-    const payload = verifyJwt(token, jwtSecret);
+  // 4. Multi-2FA Management APIs (Owner & Manager only)
+  if (pathname === "/api/auth/authenticators" || pathname.startsWith("/api/auth/authenticators/")) {
+    const state = getAuthState(adminEmail, envTotpSecret);
+    const authUser = authenticateRequest(req, jwtSecret, adminEmail, state);
+    if (!authUser) {
+      return sendJson(res, 401, { error: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn." });
+    }
+    if (authUser.role !== "owner" && authUser.role !== "manager") {
+      return sendJson(res, 403, {
+        error: "Mã đăng nhập của nhân viên không có quyền quản lý 2FA.",
+      });
+    }
 
-    if (!payload || payload.stage !== "authenticated" || payload.sub !== adminEmail.toLowerCase()) {
+    // 4a. GET /api/auth/authenticators
+    if (req.method === "GET" && pathname === "/api/auth/authenticators") {
+      return sendJson(res, 200, {
+        authenticators: state.authenticators.map(sanitizeAuthenticator),
+        currentAuthId: authUser.authId,
+        currentRole: authUser.role,
+      });
+    }
+
+    // 4b. POST /api/auth/authenticators (Create new Staff / Manager authenticator)
+    if (req.method === "POST" && pathname === "/api/auth/authenticators") {
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: "Dữ liệu yêu cầu không hợp lệ." });
+      }
+
+      const cleanName = String(body.name || "").trim();
+      if (!cleanName) {
+        return sendJson(res, 400, { error: "Vui lòng nhập tên gợi nhớ (ví dụ: Sếp Tuấn, NV Hương)." });
+      }
+      if (cleanName.length > 60) {
+        return sendJson(res, 400, { error: "Tên quá dài (tối đa 60 ký tự)." });
+      }
+
+      const targetRole = body.role === "manager" ? "manager" : "staff";
+      const newItem = {
+        id: `auth_${crypto.randomBytes(6).toString("hex")}`,
+        name: cleanName,
+        role: targetRole,
+        secret: generateBase32Secret(20),
+        enabled: true,
+        createdAt: new Date().toISOString(),
+        createdBy: authUser.authName,
+        lastUsedAt: null,
+      };
+
+      state.authenticators.push(newItem);
+      saveAuthState(state);
+
+      const { qrCodeUrl, manualSecret } = await buildAuthenticatorQr(adminEmail, newItem);
+      return sendJson(res, 201, {
+        authenticator: sanitizeAuthenticator(newItem),
+        qrCodeUrl,
+        manualSecret,
+      });
+    }
+
+    // 4c. GET /api/auth/authenticators/:id/qr
+    const qrMatch = pathname.match(/^\/api\/auth\/authenticators\/([^/]+)\/qr$/);
+    if (req.method === "GET" && qrMatch) {
+      const targetId = decodeURIComponent(qrMatch[1]);
+      const target = state.authenticators.find((a) => a.id === targetId);
+      if (!target) {
+        return sendJson(res, 404, { error: "Không tìm thấy mã Auth này." });
+      }
+      if ((target.role === "owner" || target.id === "owner") && authUser.role !== "owner") {
+        return sendJson(res, 403, {
+          error: "Chỉ Quản trị gốc (Owner) mới được xem lại mã QR gốc.",
+        });
+      }
+
+      const { qrCodeUrl, manualSecret } = await buildAuthenticatorQr(adminEmail, target);
+      return sendJson(res, 200, {
+        authenticator: sanitizeAuthenticator(target),
+        qrCodeUrl,
+        manualSecret,
+      });
+    }
+
+    // 4d. DELETE /api/auth/authenticators/:id
+    const delMatch = pathname.match(/^\/api\/auth\/authenticators\/([^/]+)$/);
+    if (req.method === "DELETE" && delMatch) {
+      const targetId = decodeURIComponent(delMatch[1]);
+      const idx = state.authenticators.findIndex((a) => a.id === targetId);
+      if (idx === -1) {
+        return sendJson(res, 404, { error: "Không tìm thấy mã Auth này." });
+      }
+
+      const target = state.authenticators[idx];
+      if (target.role === "owner" || target.id === "owner") {
+        return sendJson(res, 400, { error: "Không thể xóa mã Quản trị gốc (Owner)." });
+      }
+      if (target.id === authUser.authId) {
+        return sendJson(res, 400, {
+          error: "Không thể tự xóa mã Auth mà bạn đang dùng để đăng nhập hiện tại.",
+        });
+      }
+
+      state.authenticators.splice(idx, 1);
+      saveAuthState(state);
+
+      return sendJson(res, 200, {
+        success: true,
+        deletedId: target.id,
+      });
+    }
+  }
+
+  // 5. POST /api/images/edits (Protected OpenAI Image Edits Proxy)
+  if (req.method === "POST" && pathname === "/api/images/edits") {
+    const state = getAuthState(adminEmail, envTotpSecret);
+    const authUser = authenticateRequest(req, jwtSecret, adminEmail, state);
+
+    if (!authUser) {
       return sendJson(res, 401, {
         error: {
-          message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.",
+          message: "Phiên đăng nhập không hợp lệ hoặc đã bị thu hồi. Vui lòng đăng nhập lại.",
         },
       });
     }

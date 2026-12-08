@@ -23,7 +23,8 @@ import {
   BadgeCheck,
   Settings2,
   X,
-  LogOut
+  LogOut,
+  ShieldCheck
 } from 'lucide-react';
 import { 
   EditorSettings, 
@@ -39,8 +40,9 @@ import {
   RestorationModel
 } from './types';
 import { enhanceImageWithGemini, generateIDPhotoWithGemini, restoreImageWithGemini } from './services/geminiService';
-import { AuthUser, checkAuthSession, clearAuthToken } from './services/authService';
+import { AuthUser, canManageAuthenticators, checkAuthSession, clearAuthToken } from './services/authService';
 import { AuthScreen } from './components/AuthScreen';
+import { AuthManagerModal } from './components/AuthManagerModal';
 import { Slider } from './components/Slider';
 import logoImg from './assets/logo_drto.png';
 
@@ -79,6 +81,7 @@ const DEFAULT_RESTORE_SETTINGS: RestorationSettings = {
 const App: React.FC = () => {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [authManagerOpen, setAuthManagerOpen] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<AppTab>(AppTab.ENHANCE);
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false); // Mobile: slide-out drawer
   const [enhanceSettings, setEnhanceSettings] = useState<EditorSettings>(DEFAULT_ENHANCE_SETTINGS);
@@ -104,6 +107,7 @@ const App: React.FC = () => {
     });
 
     const handleUnauthorized = () => {
+      setAuthManagerOpen(false);
       setAuthUser(null);
     };
     window.addEventListener("auth:unauthorized", handleUnauthorized);
@@ -115,6 +119,7 @@ const App: React.FC = () => {
 
   const handleLogout = () => {
     clearAuthToken();
+    setAuthManagerOpen(false);
     setAuthUser(null);
   };
 
@@ -408,14 +413,27 @@ const App: React.FC = () => {
             </h1>
           <span className="text-[11px] sm:text-[12px] font-medium text-[#0071e3] px-2 py-0.5 rounded-full bg-[#e8f4fd] flex items-center gap-1 flex-shrink-0">AI</span>
         </div>
+          {/* Nút Quản lý 2FA (chỉ hiện cho Quản trị gốc & Quản lý/Sếp) */}
+          {canManageAuthenticators(authUser) && (
+            <button
+              onClick={() => setAuthManagerOpen(true)}
+              title="Tạo & quản lý mã Google Authenticator cho Sếp và Nhân viên"
+              className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-full bg-white/90 hover:bg-[#e8f4fd] text-[#0071e3] shadow-[0_2px_12px_rgba(0,0,0,0.06)] border border-[rgba(0,0,0,0.06)] text-[12px] font-semibold transition-colors"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Quản lý mã Auth</span>
+            </button>
+          )}
           {/* Nút Đăng xuất */}
           <button
             onClick={handleLogout}
-            title={`Đăng xuất (${authUser.email})`}
+            title={`Đang dùng mã: ${authUser.authName} (${authUser.email}) — Bấm để đăng xuất`}
             className="inline-flex items-center gap-1.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-full bg-white/90 hover:bg-[#fff5f5] text-[#6e6e73] hover:text-[#ff3b30] shadow-[0_2px_12px_rgba(0,0,0,0.06)] border border-[rgba(0,0,0,0.06)] text-[12px] font-medium transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span className="hidden sm:inline">Đăng xuất</span>
+            <span className="hidden sm:inline">
+              Đăng xuất{authUser.authName ? ` (${authUser.authName})` : ''}
+            </span>
           </button>
         </div>
         <p className="text-[12px] sm:text-[13px] text-[#6e6e73] flex items-center justify-center gap-2 flex-wrap justify-center mt-2">
@@ -662,6 +680,13 @@ const App: React.FC = () => {
           
         </div>
       </main>
+
+      {canManageAuthenticators(authUser) && (
+        <AuthManagerModal
+          isOpen={authManagerOpen}
+          onClose={() => setAuthManagerOpen(false)}
+        />
+      )}
     </div>
   );
 };

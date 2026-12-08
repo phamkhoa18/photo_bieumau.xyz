@@ -290,8 +290,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
               </h2>
               <p className="text-[13px] text-[#6e6e73] mt-1">
                 {isSetup2FA
-                  ? "Quét mã QR bên dưới bằng ứng dụng Google Authenticator trên điện thoại (chỉ cần làm 1 lần đầu tiên)."
-                  : "Nhập mã 6 chữ số từ ứng dụng Google Authenticator trên điện thoại của bạn."}
+                  ? "Quét mã QR Quản trị gốc bên dưới bằng Google Authenticator. Sau khi vào trang, bạn có thể tạo thêm mã QR riêng cho Sếp & từng Nhân viên."
+                  : "Nhập mã 6 chữ số từ ứng dụng Google Authenticator đã được cấp trên điện thoại của bạn."}
               </p>
             </div>
 
